@@ -14,6 +14,13 @@ Run this on the computer:
 ```
 wget -f https://raw.githubusercontent.com/Mikecraft1224/oc-programs/main/ghpm.lua /usr/bin/ghpm.lua
 ghpm -Sy ghpm
+```
+
+Then install whatever you need, for example:
+
+```
+ghpm -S names
+```
 
 ## Usage
 
@@ -34,6 +41,7 @@ You are asked to confirm before anything is installed or removed. Add `--noconfi
 | Package      | Description |
 |--------------|-------------|
 | `ghpm`       | The package manager itself |
+| `names`      | Give components names instead of using addresses: run `label <name>`, then place the adapter |
 
 ## Notes
 
