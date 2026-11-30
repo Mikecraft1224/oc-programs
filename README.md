@@ -1,0 +1,41 @@
+# oc-programs
+
+OpenComputers programs for GregTech: New Horizons, installed and kept up to date in-game with **ghpm**, a small pacman-style package manager.
+
+## Requirements
+
+- A computer with OpenOS installed on a hard drive
+- An Internet Card
+
+## Installation
+
+Run this on the computer:
+
+```
+wget -f https://raw.githubusercontent.com/Mikecraft1224/oc-programs/main/ghpm.lua /usr/bin/ghpm.lua
+ghpm -Sy ghpm
+
+## Usage
+
+```
+ghpm -Syu              update everything
+ghpm -S <pkg>...       install packages
+ghpm -Ss [query]       search available packages
+ghpm -Si <pkg>         show package details
+ghpm -Rs <pkg>         remove a package
+ghpm -Q                list installed packages
+ghpm -h                full help
+```
+
+You are asked to confirm before anything is installed or removed. Add `--noconfirm` to skip the prompt.
+
+## Packages
+
+| Package      | Description |
+|--------------|-------------|
+| `ghpm`       | The package manager itself |
+
+## Notes
+
+- Your settings live in `/etc` and are never overwritten by updates.
+- If an update doesn't show up right after it's released, wait a few minutes and run `ghpm -Syu` again.
