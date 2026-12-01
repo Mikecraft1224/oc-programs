@@ -42,6 +42,7 @@ You are asked to confirm before anything is installed or removed. Add `--noconfi
 |--------------|-------------|
 | `ghpm`       | The package manager itself |
 | `names`      | Give components names instead of using addresses: run `label <name>`, then place the adapter |
+| `prio`       | Turns on a redstone output for the highest-priority circuit that has items or fluids waiting. Edit the list and watch it live with `prio`; run `prio autostart on` to start it on boot |
 
 ## Notes
 

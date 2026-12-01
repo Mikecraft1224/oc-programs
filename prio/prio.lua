@@ -1,0 +1,364 @@
+-- prio: priority list editor + live status screen for the priority service
+--   prio                  open the editor
+--   prio autostart on     start the service on boot and open this screen
+--   prio autostart off    undo that
+--   prio help
+
+local component = require("component")
+local event = require("event")
+local keyboard = require("keyboard")
+local term = require("term")
+local sides = require("sides")
+local fs = require("filesystem")
+local prio = require("priolist")
+
+local args = { ... }
+local SHRC = "/home/.shrc"
+local AUTOSTART_LINE = "prio # autostart: priority screen"
+
+---------------------------------------------------------------- commands
+
+local function setShrc(on)
+  local lines = {}
+  local f = io.open(SHRC)
+  if f then
+    for l in f:lines() do
+      if l ~= AUTOSTART_LINE then lines[#lines + 1] = l end
+    end
+    f:close()
+  end
+  if on then lines[#lines + 1] = AUTOSTART_LINE end
+  f = io.open(SHRC, "w")
+  f:write(table.concat(lines, "\n") .. (#lines > 0 and "\n" or ""))
+  f:close()
+end
+
+if args[1] == "help" or args[1] == "-h" or args[1] == "--help" then
+  print([[
+prio                 open the priority editor / status screen
+prio autostart on    start the service on boot and show this screen
+prio autostart off   undo autostart
+Service: rc priority start|stop|restart|status]])
+  return
+elseif args[1] == "autostart" then
+  if args[2] == "on" then
+    os.execute("rc priority enable")
+    os.execute("rc priority start")
+    setShrc(true)
+    print("Service enabled and started; the screen opens when the computer boots.")
+  elseif args[2] == "off" then
+    os.execute("rc priority disable")
+    setShrc(false)
+    print("Autostart removed. The service keeps running until stopped or reboot.")
+  else
+    print("usage: prio autostart on|off")
+  end
+  return
+elseif args[1] then
+  io.stderr:write("unknown command: " .. args[1] .. " (try prio help)\n")
+  return
+end
+
+---------------------------------------------------------------- editor
+
+local gpu = component.gpu
+local keys = keyboard.keys
+local usub = (unicode and unicode.sub) or string.sub
+local ulen = (unicode and unicode.len) or string.len
+local SIDES = { "down", "up", "north", "south", "west", "east" }
+
+local entries, dirty, status = {}, false, ""
+local W, H
+local fg0, bg0 = gpu.getForeground(), gpu.getBackground()
+local sel, scroll = 1, 0
+
+local function fit(text, w)
+  if ulen(text) > w then return usub(text, 1, w) end
+  return text .. string.rep(" ", w - ulen(text))
+end
+
+-- every row is written padded to full width, so no full clears (less flicker)
+local function line(y, text, inverted)
+  if inverted then gpu.setForeground(bg0); gpu.setBackground(fg0) end
+  gpu.set(1, y, fit(text, W))
+  if inverted then gpu.setForeground(fg0); gpu.setBackground(bg0) end
+end
+
+local function readKey(timeout)
+  while true do
+    local ev, _, ch, code = event.pull(timeout)
+    if ev == nil then return nil end -- timeout: caller refreshes
+    if ev == "key_down" then return ch, code end
+    if ev == "interrupted" then return nil, nil, true end
+    if ev == "screen_resized" then return nil end
+  end
+end
+
+local function charOf(ch)
+  if ch and ch >= 32 and ch < 127 then return string.char(ch) end
+end
+
+local function serviceText(state)
+  if not state then return "service: stopped" end
+  if state.error then return "service: ERROR" end
+  return "service: running"
+end
+
+local function drawList()
+  W, H = gpu.getResolution()
+  local rows = H - 5
+  if sel > #entries then sel = #entries end
+  if sel < 1 then sel = 1 end
+  if sel <= scroll then scroll = sel - 1 end
+  if sel > scroll + rows then scroll = sel - rows end
+  if scroll < 0 then scroll = 0 end
+
+  local state = prio.readState()
+  local title = " Priorities" .. (dirty and " [modified]" or "")
+  local svc = serviceText(state) .. " "
+  line(1, fit(title, W - ulen(svc)) .. svc, true)
+  line(2, "  #  Circuit Side   Redstone I/O")
+  for r = 1, rows do
+    local i = scroll + r
+    local e = entries[i]
+    if e then
+      local on = state and state.active == prio.key(e) and not dirty
+      line(2 + r, string.format("%s%2d  %-7s %-6s %s", on and "●" or " ", i,
+        prio.fmtNum(e.circuit), e.side, prio.label(e.redstone)), i == sel)
+    elseif r == 2 and #entries == 0 then
+      line(2 + r, "  (empty - press A to add an entry)")
+    else
+      line(2 + r, "")
+    end
+  end
+  if scroll > 0 then gpu.set(W, 3, "▲") end
+  if scroll + rows < #entries then gpu.set(W, 2 + rows, "▼") end
+
+  local msg = status
+  if msg == "" and state and state.error then msg = "service: " .. state.error end
+  if msg == "" and dirty then msg = "unsaved - press S to apply" end
+  line(H - 2, " " .. msg)
+  line(H - 1, " ↑↓ select  Shift+↑↓/+- move  Enter edit  A add", true)
+  line(H, " D delete  T test  S save  R reload  Q quit", true)
+end
+
+local function ask(question)
+  line(H - 2, " " .. question .. " (y/n)", true)
+  while true do
+    local ch, _, int = readKey()
+    if int then return false end
+    local c = charOf(ch)
+    if c and c:lower() == "y" then return true end
+    if c and c:lower() == "n" then return false end
+  end
+end
+
+---------------------------------------------------------------- edit form
+
+local function editForm(entry, title)
+  local circuit = entry and prio.fmtNum(entry.circuit) or ""
+  local addrs = prio.redstoneList()
+  local addrIdx, typed = 1, ""
+  local keepRef -- stored reference that isn't a connected component
+
+  if entry then
+    local addr = prio.resolve(entry.redstone)
+    local found = false
+    for i, a in ipairs(addrs) do if a == addr then addrIdx = i; found = true end end
+    if not found then
+      keepRef = entry.redstone
+      table.insert(addrs, 1, false) -- slot 1 = keep the old reference
+      addrIdx = 1
+    end
+  end
+
+  local sideList = { table.unpack(SIDES) }
+  local sideIdx = 2 -- up
+  if entry then
+    local found = false
+    for i, s in ipairs(sideList) do if s == entry.side then sideIdx = i; found = true end end
+    if not found then sideList[#sideList + 1] = entry.side; sideIdx = #sideList end
+  end
+
+  local field, msg = 1, ""
+  W, H = gpu.getResolution()
+  while true do
+    local shown
+    if typed ~= "" then shown = typed .. "_"
+    elseif #addrs == 0 then shown = "(no redstone I/O connected)"
+    elseif addrs[addrIdx] == false then shown = "◀ " .. prio.label(keepRef) .. " ▶"
+    else shown = "◀ " .. prio.label(prio.ref(addrs[addrIdx])) .. " ▶" end
+
+    line(1, " " .. title, true)
+    line(2, "")
+    line(3, " Circuit : " .. circuit .. (field == 1 and "_" or ""), field == 1)
+    line(4, " Address : " .. shown, field == 2)
+    line(5, " Side    : ◀ " .. sideList[sideIdx] .. " ▶", field == 3)
+    line(6, "")
+    line(7, field == 1 and " Type the circuit number"
+      or field == 2 and " ←→ pick redstone I/O, or type name/prefix"
+      or " ←→ pick the output side")
+    for y = 8, H - 3 do line(y, "") end
+    line(H - 2, " " .. msg)
+    line(H - 1, "")
+    line(H, " Tab/↑↓ field  ←→ choose  Enter OK  Ctrl+X cancel", true)
+
+    local ch, code, int = readKey()
+    if int then return nil end
+    local c = charOf(ch)
+    msg = ""
+    if code == keys.x and keyboard.isControlDown() then
+      return nil
+    elseif code == keys.tab or code == keys.down then
+      field = field % 3 + 1
+    elseif code == keys.up then
+      field = (field - 2) % 3 + 1
+    elseif code == keys.enter or code == keys.numpadenter then
+      local num = tonumber(circuit)
+      local ref
+      if typed ~= "" then
+        local addr = prio.resolve(typed)
+        if addr then
+          ref = prio.names()[typed] and typed or prio.ref(addr)
+        else
+          msg = "No redstone I/O matches '" .. typed .. "'"; field = 2
+        end
+      elseif addrs[addrIdx] == false then
+        ref = keepRef
+      elseif addrs[addrIdx] then
+        ref = prio.ref(addrs[addrIdx])
+      else
+        msg = "No redstone I/O selected"; field = 2
+      end
+      if not num then msg = "Circuit must be a number"; field = 1 end
+      if num and ref then return { circuit = num, redstone = ref, side = sideList[sideIdx] } end
+    elseif field == 1 then
+      if code == keys.back then circuit = circuit:sub(1, -2)
+      elseif c and c:match("%d") and #circuit < 6 then circuit = circuit .. c end
+    elseif field == 2 then
+      if (code == keys.left or code == keys.right) and #addrs > 0 then
+        typed = ""
+        addrIdx = (addrIdx - 1 + (code == keys.left and -1 or 1)) % #addrs + 1
+      elseif code == keys.back then typed = typed:sub(1, -2)
+      elseif c and c:match("[%w%-_%.]") then typed = typed .. c end
+    elseif code == keys.left or code == keys.right then
+      sideIdx = (sideIdx - 1 + (code == keys.left and -1 or 1)) % #sideList + 1
+    end
+  end
+end
+
+---------------------------------------------------------------- actions
+
+local function load()
+  local ok, list, exists = pcall(prio.read)
+  if not ok then
+    status = tostring(list)
+    entries = {}
+    return false
+  end
+  entries = list
+  dirty = false
+  status = exists and "" or ("New file: " .. prio.path)
+  return true
+end
+
+local function save()
+  local ok, err = prio.write(entries)
+  if ok then
+    dirty = false
+    status = "Saved " .. #entries .. " entries, service updated"
+  else
+    status = "Save failed: " .. tostring(err)
+  end
+end
+
+local function move(delta)
+  local j = sel + delta
+  if not entries[sel] or j < 1 or j > #entries then return end
+  entries[sel], entries[j] = entries[j], entries[sel]
+  sel = j
+  dirty = true
+end
+
+local function test()
+  local e = entries[sel]
+  if not e then return end
+  local side = sides[e.side]
+  local addr = prio.resolve(e.redstone)
+  if not side then status = "Unknown side: " .. e.side return end
+  if not addr or not prio.connected(e.redstone) then status = "Redstone I/O is not connected" return end
+  status = "Testing: pulsing " .. e.side .. " for 1s..."
+  drawList()
+  local rs = component.proxy(addr)
+  rs.setOutput(side, 15)
+  os.sleep(1)
+  rs.setOutput(side, 0)
+  status = "Tested circuit " .. prio.fmtNum(e.circuit) .. " -> " .. e.side
+end
+
+local function main()
+  W, H = gpu.getResolution()
+  gpu.fill(1, 1, W, H, " ")
+  if not load() then
+    -- don't let a broken file be overwritten by accident
+    status = status .. "  (fix the file or press R)"
+  end
+  while true do
+    drawList()
+    local ch, code, int = readKey(1) -- refresh once a second for live status
+    if ch or code or int then
+      local c = charOf(ch)
+      c = c and c:lower()
+      status = ""
+      if int then c = "q" end
+
+      if code == keys.up then
+        if keyboard.isShiftDown() then move(-1) else sel = sel - 1 end
+      elseif code == keys.down then
+        if keyboard.isShiftDown() then move(1) else sel = sel + 1 end
+      elseif c == "+" then move(-1)
+      elseif c == "-" then move(1)
+      elseif code == keys.home then sel = 1
+      elseif code == keys["end"] then sel = #entries
+      elseif code == keys.pageUp then sel = sel - (H - 5)
+      elseif code == keys.pageDown then sel = sel + (H - 5)
+      elseif code == keys.enter or code == keys.numpadenter or c == "e" then
+        if entries[sel] then
+          local e = editForm(entries[sel], "Edit entry #" .. sel)
+          if e then entries[sel] = e; dirty = true end
+        end
+      elseif c == "a" or code == keys.insert then
+        local e = editForm(nil, "Add entry")
+        if e then
+          local at = (#entries == 0) and 1 or sel + 1
+          table.insert(entries, at, e)
+          sel = at
+          dirty = true
+        end
+      elseif (c == "d" or code == keys.delete) and entries[sel] then
+        drawList()
+        if ask("Delete entry #" .. sel .. " (circuit " .. prio.fmtNum(entries[sel].circuit) .. ")?") then
+          table.remove(entries, sel)
+          dirty = true
+        end
+      elseif c == "t" then
+        test()
+      elseif c == "s" then
+        save()
+      elseif c == "r" then
+        if not dirty or (drawList() or ask("Discard unsaved changes?")) then load() end
+      elseif c == "q" then
+        if not dirty then return end
+        drawList()
+        if ask("Save changes before quitting?") then save() end
+        return
+      end
+    end
+  end
+end
+
+local ok, err = pcall(main)
+gpu.setForeground(fg0)
+gpu.setBackground(bg0)
+term.clear()
+if not ok then io.stderr:write(tostring(err) .. "\n") end
