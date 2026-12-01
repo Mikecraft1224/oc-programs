@@ -8,7 +8,7 @@ return {
             ["names/label.lua"] = "/usr/bin/label.lua",
             ["man/label"]       = "/usr/man/label" } },
 
-    prio  = { version = "1.0.1", deps = { "names" }, files = {
+    prio  = { version = "1.0.2", deps = { "names" }, files = {
             ["prio/priolist.lua"] = "/usr/lib/priolist.lua",
             ["prio/priority.lua"] = "/etc/rc.d/priority.lua",
             ["prio/prio.lua"]     = "/usr/bin/prio.lua",

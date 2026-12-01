@@ -14,7 +14,8 @@ local prio = require("priolist")
 
 local args = { ... }
 local SHRC = "/home/.shrc"
-local AUTOSTART_LINE = "prio # autostart: priority screen"
+local AUTOSTART_LINE = "prio" -- the OpenOS shell has no comments
+local OLD_LINES = { ["prio # autostart: priority screen"] = true } -- removed on autostart on/off
 
 ---------------------------------------------------------------- commands
 
@@ -23,7 +24,7 @@ local function setShrc(on)
   local f = io.open(SHRC)
   if f then
     for l in f:lines() do
-      if l ~= AUTOSTART_LINE then lines[#lines + 1] = l end
+      if l ~= AUTOSTART_LINE and not OLD_LINES[l] then lines[#lines + 1] = l end
     end
     f:close()
   end
