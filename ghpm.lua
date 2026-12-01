@@ -1,55 +1,83 @@
--- ghpm: a lightweight pacman-style package manager for OpenComputers
--- Run `ghpm -h` for usage.
+-- ghpm: a lightweight pacman-style package manager for OpenComputers,
+-- backed by a GitHub repository.  Run `ghpm -h` for usage.
 
 local shell = require("shell")
 local fs = require("filesystem")
 local ser = require("serialization")
 local component = require("component")
 
-local BASE = "https://raw.githubusercontent.com/YOURNAME/oc-programs/main/"
-local DB = "/etc/ghpm.db"      -- installed packages
+local BASE = "https://raw.githubusercontent.com/Mikecraft1224/oc-programs/main/"
+local DB = "/etc/ghpm.db"      -- installed packages (local database)
 local SYNC = "/etc/ghpm.sync"  -- cached copy of the remote manifest
 
+-- OpenOS shell.parse splits "-Syu" into opts.S, opts.y, opts.u
 local args, opts = shell.parse(...)
 local NOCONFIRM = opts.noconfirm
 local NEEDED = opts.needed
 
 ---------------------------------------------------------------- helpers
 
-local function usage()
-  print([[
+local HELP = {
+  main = [[
 usage: ghpm <operation> [options] [packages]
 
-operations:
-  -S  sync      install packages from the repo
-  -R  remove    remove installed packages
-  -Q  query     query installed packages
-  -h  help      show this help
-
-sync options (-S):
-  -y            refresh the package list from GitHub
-  -u            upgrade all installed packages
-  -s [query]    search the package list
-  -i <pkg>      show package info
-  --needed      don't reinstall packages that are up to date
-
-remove options (-R):
-  -s            also remove dependencies no longer needed
-
-query options (-Q):
-  -e  explicitly installed     -d  installed as dependency
-  -t  not required by others   -u  upgradable
-  -i  info                     -l  list files
-
-general:
-  --noconfirm   don't ask for confirmation
+  -S  install / sync     ghpm -Sh for options
+  -R  remove             ghpm -Rh for options
+  -Q  list installed     ghpm -Qh for options
 
 examples:
-  ghpm -Syu                  refresh + upgrade everything
-  ghpm -S maintainer mt      install packages (+ dependencies)
-  ghpm -Rs maintainer        remove with unneeded dependencies
-  ghpm -Qdt                  list orphaned dependencies]])
-end
+  ghpm -Syu         refresh list, upgrade all
+  ghpm -S prio      install a package
+  ghpm -Ss [text]   search packages
+  ghpm -Rs prio     remove + unused deps
+  ghpm -Q           list installed
+
+--noconfirm skips the confirmation prompt]],
+
+  S = [[
+usage: ghpm -S [options] [packages]
+
+  -y         refresh the package list
+  -u         upgrade all installed packages
+  -s [text]  search the package list
+  -i <pkg>   show package info
+  --needed   skip packages already up to date
+
+examples:
+  ghpm -Syu           refresh + upgrade all
+  ghpm -Sy prio       refresh + install
+  ghpm -S --needed a  install a if missing]],
+
+  R = [[
+usage: ghpm -R [options] <packages>
+
+  -s   also remove dependencies that
+       nothing else needs anymore
+
+Refuses to remove a package that another
+installed package depends on.
+
+examples:
+  ghpm -R prio    remove prio
+  ghpm -Rs prio   remove prio + unused deps]],
+
+  Q = [[
+usage: ghpm -Q [options] [packages]
+
+  -e   only explicitly installed
+  -d   only installed as dependency
+  -t   only those not required by others
+  -u   only upgradable (after -Sy)
+  -i   show details
+  -l   list files
+
+examples:
+  ghpm -Q        all installed packages
+  ghpm -Qdt      orphaned dependencies
+  ghpm -Qi prio  details of prio]],
+}
+
+local function usage(op) print(HELP[op] or HELP.main) end
 
 local function fail(msg) error(msg, 0) end
 
@@ -448,7 +476,7 @@ if opts.h or opts.help or #ops == 0 then
   if #ops == 0 and not (opts.h or opts.help) and (#args > 0 or next(opts)) then
     io.stderr:write("error: no operation specified (use -h for help)\n")
   else
-    usage()
+    usage((opts.S and "S") or (opts.R and "R") or (opts.Q and "Q") or nil)
   end
   return
 end

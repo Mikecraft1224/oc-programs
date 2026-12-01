@@ -12,6 +12,7 @@ OpenComputers programs for GregTech: New Horizons, installed and kept up to date
 Run this on the computer:
 
 ```
+mkdir /usr/bin
 wget -f https://raw.githubusercontent.com/Mikecraft1224/oc-programs/main/ghpm.lua /usr/bin/ghpm.lua
 ghpm -Sy ghpm
 ```
@@ -19,7 +20,7 @@ ghpm -Sy ghpm
 Then install whatever you need, for example:
 
 ```
-ghpm -S names
+ghpm -S prio
 ```
 
 ## Usage
