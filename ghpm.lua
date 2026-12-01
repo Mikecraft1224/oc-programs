@@ -116,8 +116,9 @@ end
 
 -- newest commit on the branch; files at a commit URL are never served stale
 local function latestCommit()
-  local res = httpGet("https://api.github.com/repos/" .. REPO .. "/commits/" .. BRANCH,
-    { ["Accept"] = "application/vnd.github.sha", ["User-Agent"] = "ghpm" })
+  local bust = tostring(os.time()) .. tostring(math.random(1, 999999999))
+  local res = httpGet("https://api.github.com/repos/" .. REPO .. "/commits/" .. BRANCH .. "?nocache=" .. bust,
+    { ["Accept"] = "application/vnd.github.sha", ["User-Agent"] = "ghpm", ["Cache-Control"] = "no-cache" })
   local sha = res and res:match("^%s*(%x+)%s*$")
   if sha and #sha == 40 then return sha end
 end

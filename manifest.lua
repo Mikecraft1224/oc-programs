@@ -1,5 +1,5 @@
 return {
-    ghpm  = { version = "1.0.1", files = {
+    ghpm  = { version = "1.0.2", files = {
             ["ghpm.lua"] = "/usr/bin/ghpm.lua",
             ["man/ghpm"] = "/usr/man/ghpm" } },
 
