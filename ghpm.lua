@@ -6,9 +6,11 @@ local fs = require("filesystem")
 local ser = require("serialization")
 local component = require("component")
 
-local BASE = "https://raw.githubusercontent.com/Mikecraft1224/oc-programs/main/"
+local REPO = "Mikecraft1224/oc-programs"
+local BRANCH = "main"
 local DB = "/etc/ghpm.db"      -- installed packages (local database)
 local SYNC = "/etc/ghpm.sync"  -- cached copy of the remote manifest
+local REF = "/etc/ghpm.ref"    -- commit the cached manifest came from
 
 -- OpenOS shell.parse splits "-Syu" into opts.S, opts.y, opts.u
 local args, opts = shell.parse(...)
@@ -100,15 +102,35 @@ local function needInternet()
   if not component.isAvailable("internet") then fail("no internet card found") end
 end
 
-local function fetch(path)
+local function httpGet(url, headers)
   needInternet()
   local internet = require("internet")
   local ok, res = pcall(function()
     local t = {}
-    for chunk in internet.request(BASE .. path) do t[#t + 1] = chunk end
+    for chunk in internet.request(url, nil, headers) do t[#t + 1] = chunk end
     return table.concat(t)
   end)
-  if not ok then fail("failed retrieving " .. path .. " (" .. tostring(res) .. ")") end
+  if not ok then return nil, tostring(res) end
+  return res
+end
+
+-- newest commit on the branch; files at a commit URL are never served stale
+local function latestCommit()
+  local res = httpGet("https://api.github.com/repos/" .. REPO .. "/commits/" .. BRANCH,
+    { ["Accept"] = "application/vnd.github.sha", ["User-Agent"] = "ghpm" })
+  local sha = res and res:match("^%s*(%x+)%s*$")
+  if sha and #sha == 40 then return sha end
+end
+
+local ref -- commit (or branch) that downloads come from
+local function fetch(path)
+  if not ref then
+    local f = io.open(REF)
+    ref = f and f:read("*l") or BRANCH
+    if f then f:close() end
+  end
+  local res, err = httpGet("https://raw.githubusercontent.com/" .. REPO .. "/" .. ref .. "/" .. path)
+  if not res then fail("failed retrieving " .. path .. " (" .. tostring(err) .. ")") end
   return res
 end
 
@@ -161,10 +183,26 @@ end
 local sync
 local function refresh()
   print(":: Synchronizing package database...")
+  local commit = latestCommit()
+  if not commit then
+    print("warning: couldn't reach the GitHub API, using " .. BRANCH .. " (may be a few minutes behind)")
+  end
+  ref = commit or BRANCH
   local src = fetch("manifest.lua")
   sync = parseManifest(src) -- validate before caching
   writeFile(SYNC, src)
-  print(" ghpm is up to date")
+  writeFile(REF, ref)
+  print(" package list at " .. (commit and ("commit " .. commit:sub(1, 7)) or BRANCH))
+
+  -- a hand-downloaded ghpm registers itself, so -Syu keeps it updated
+  local db = loadDB()
+  if sync.ghpm and not db.ghpm then
+    local files = {}
+    for _, dst in pairs(sync.ghpm.files or {}) do files[#files + 1] = dst end
+    db.ghpm = { version = "?", auto = false, files = files, deps = sync.ghpm.deps or {} }
+    saveDB(db)
+    print(" registered ghpm as installed (-Syu will update it)")
+  end
 end
 
 local function getSync()

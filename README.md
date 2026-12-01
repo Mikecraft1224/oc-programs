@@ -14,7 +14,7 @@ Run this on the computer:
 ```
 mkdir /usr/bin
 wget -f https://raw.githubusercontent.com/Mikecraft1224/oc-programs/main/ghpm.lua /usr/bin/ghpm.lua
-ghpm -Sy ghpm
+ghpm -Syu
 ```
 
 Then install whatever you need, for example:
