@@ -64,8 +64,21 @@ end
 
 local gpu = component.gpu
 local keys = keyboard.keys
-local usub = (unicode and unicode.sub) or string.sub
-local ulen = (unicode and unicode.len) or string.len
+-- text width in screen columns: walk UTF-8 characters ourselves (byte length
+-- would count ↑ as 3) and ask OC for wide characters if it can tell us
+local function chars(s) return s:gmatch("[%z\1-\127\194-\244][\128-\191]*") end
+local function charWidth(ch)
+  if unicode and unicode.charWidth then
+    local ok, w = pcall(unicode.charWidth, ch)
+    if ok and type(w) == "number" then return w end
+  end
+  return 1
+end
+local function width(s)
+  local w = 0
+  for ch in chars(s) do w = w + charWidth(ch) end
+  return w
+end
 local SIDES = { "down", "up", "north", "south", "west", "east" }
 
 local entries, dirty, status = {}, false, ""
@@ -139,8 +152,14 @@ local function nextZoom()
 end
 
 local function fit(text, w)
-  if ulen(text) > w then return usub(text, 1, w) end
-  return text .. string.rep(" ", w - ulen(text))
+  local out, used = {}, 0
+  for ch in chars(text) do
+    local cw = charWidth(ch)
+    if used + cw > w then break end
+    out[#out + 1] = ch
+    used = used + cw
+  end
+  return table.concat(out) .. string.rep(" ", w - used)
 end
 
 -- every row is written padded to full width, so no full clears (less flicker)
@@ -182,7 +201,7 @@ local function drawList()
   local state = prio.readState()
   local title = " Priorities" .. (dirty and " [modified]" or "")
   local svc = serviceText(state) .. " "
-  line(1, fit(title, W - ulen(svc)) .. svc, true)
+  line(1, fit(title, W - width(svc)) .. svc, true)
   line(2, "  #  Circuit Side   Redstone I/O")
   for r = 1, rows do
     local i = scroll + r
