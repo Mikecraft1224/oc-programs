@@ -1,0 +1,89 @@
+NAME
+  prio - circuit priority redstone controller
+
+SYNOPSIS
+  prio
+  prio autostart on|off
+  prio help
+  rc priority start|stop|restart|status
+
+DESCRIPTION
+  A background service watches the ME subnets
+  of all connected ME interfaces. Each subnet
+  holds a programmed circuit. When a subnet has
+  items or fluids besides the circuit in it,
+  that circuit has work waiting.
+
+  Of all circuits with work waiting, the one
+  highest in the priority list gets its
+  redstone output turned on. All other outputs
+  stay off.
+
+  Running prio opens the editor for the list.
+  It also shows the service live: the title
+  shows whether it is running, and a dot marks
+  the output that is on right now.
+
+COMMANDS
+  prio                 Open the editor.
+  prio autostart on    Start the service on
+                       boot and open the editor
+                       screen when the computer
+                       starts.
+  prio autostart off   Undo autostart.
+
+EDITOR KEYS
+  Up/Down        select an entry
+  Shift+Up/Down  move entry up/down in priority
+  + / -          same as Shift+Up/Down
+  Home/End       first/last entry
+  Enter          edit entry
+  A              add entry below the selection
+  D              delete entry
+  T              test: turn the output on for
+                 one second
+  S              save
+  R              reload the list from the file
+  Q              quit
+
+  In the edit screen: Tab or Up/Down moves
+  between fields, Left/Right picks a redstone
+  I/O or side, Enter saves, Ctrl+X cancels.
+  Instead of picking, you can type a name or
+  the start of an address.
+
+  The service uses the saved list. Changes are
+  picked up within a second after saving.
+
+LIST FILE
+  /etc/prio.json, highest priority first:
+
+    [
+      [1, "ebf_rs", "up"],
+      [5, "3f2a9c1e-...", "north"]
+    ]
+
+  Each entry is: circuit number, redstone I/O
+  (a name from label, a full address or the
+  start of one), and the side to output on:
+  down, up, north, south, west or east.
+
+SERVICE
+  rc priority start     start now
+  rc priority stop      stop, all outputs off
+  rc priority restart   restart, e.g. after an
+                        update
+  rc priority status    state and last error
+
+FILES
+  /etc/prio.json            the priority list
+  /etc/rc.d/priority.lua    the service
+  /tmp/priority.state       live state shown
+                            by the editor
+
+NOTES
+  Restart the service or reboot after updating
+  this package.
+
+SEE ALSO
+  label, ghpm

@@ -1,0 +1,50 @@
+NAME
+  label - give components names
+
+SYNOPSIS
+  label
+  label <name>
+  label <name> <address>
+
+DESCRIPTION
+  Programs normally refer to components such as
+  adapters or redstone I/Os by their long
+  address. label lets you give them a name
+  instead, which programs can then use.
+
+  label            List all names, with their
+                   address and whether the
+                   component is connected.
+  label <name>     Wait 60 seconds for a new
+                   component: place the adapter
+                   or connect the block now. It
+                   shows what it found and asks
+                   before saving the name.
+  label <name> <address>
+                   Name a component by its
+                   address. The first few
+                   characters are enough.
+
+  To get an address without typing it, sneak +
+  right-click the block with an Analyzer. That
+  copies the address; paste it with the Insert
+  key or a middle click.
+
+  If a component gets a new address, e.g. after
+  breaking and replacing an adapter, run
+  label <name> again. Programs using the name
+  keep working.
+
+IN YOUR PROGRAMS
+  local names = require("names")
+  local ebf = names.get("ebf_1")  -- component
+  names.all()                     -- name -> addr
+
+  names.get raises an error if the name doesn't
+  exist or the component isn't connected.
+
+FILES
+  /etc/names.cfg   saved names
+
+SEE ALSO
+  prio, ghpm

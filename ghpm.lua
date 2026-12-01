@@ -34,7 +34,7 @@ examples:
   ghpm -Rs prio     remove + unused deps
   ghpm -Q           list installed
 
---noconfirm skips the confirmation prompt]],
+--noconfirm skips prompts. More: man ghpm]],
 
   S = [[
 usage: ghpm -S [options] [packages]

@@ -1,0 +1,82 @@
+NAME
+  ghpm - package manager for oc-programs
+
+SYNOPSIS
+  ghpm <operation> [options] [packages]
+
+DESCRIPTION
+  Installs, updates and removes programs from
+  github.com/Mikecraft1224/oc-programs.
+
+  Works like pacman: pick one operation (-S, -R
+  or -Q) and add option letters to it. Letters
+  can be combined, e.g. -Syu, -Rs, -Qdt.
+
+  The package list is cached on the computer
+  and only refreshed with -y. A refresh uses
+  the newest commit on GitHub, so new releases
+  show up right away.
+
+  You are asked to confirm before anything is
+  installed or removed.
+
+OPERATIONS
+  -S   Install packages and their dependencies.
+  -R   Remove packages.
+  -Q   Query installed packages.
+  -h   Help. -Sh, -Rh and -Qh show the options
+       of one operation.
+
+SYNC OPTIONS (-S)
+  -y         Refresh the package list.
+  -u         Upgrade all installed packages
+             that have a new version.
+  -s [text]  Search names and descriptions.
+             Without text, list everything.
+  -i <pkg>   Show package details.
+  --needed   Skip packages that are already
+             up to date instead of reinstalling.
+
+REMOVE OPTIONS (-R)
+  -s   Also remove dependencies that no other
+       installed package needs.
+
+  A package that another installed package
+  depends on is never removed.
+
+QUERY OPTIONS (-Q)
+  -e   Only explicitly installed packages.
+  -d   Only packages installed as dependency.
+  -t   Only packages nothing else depends on.
+  -u   Only packages with an update (run -Sy
+       first to see the newest versions).
+  -i   Show details.
+  -l   List the files of each package.
+
+GENERAL OPTIONS
+  --noconfirm   Don't ask before changes.
+
+EXAMPLES
+  ghpm -Syu          refresh and upgrade all
+  ghpm -S prio       install prio
+  ghpm -Ss redstone  search for "redstone"
+  ghpm -Si prio      details of prio
+  ghpm -Rs prio      remove prio and its
+                     unused dependencies
+  ghpm -Qdt          list orphaned dependencies
+
+FILES
+  /etc/ghpm.db     installed packages
+  /etc/ghpm.sync   cached package list
+  /etc/ghpm.ref    commit the list came from
+
+NOTES
+  Programs keep their settings in /etc. Those
+  files are never overwritten by updates.
+
+  A copy of ghpm downloaded by hand registers
+  itself on the first -Sy, so -Syu keeps it up
+  to date from then on.
+
+SEE ALSO
+  prio, label
