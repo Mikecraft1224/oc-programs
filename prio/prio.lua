@@ -204,8 +204,8 @@ local function drawList()
   if msg == "" and state and state.error then msg = "service: " .. state.error end
   if msg == "" and dirty then msg = "unsaved - press S to apply" end
   line(H - 2, " " .. msg)
-  line(H - 1, " ↑↓ select  Shift+↑↓/+- move  Enter edit  A add", true)
-  line(H, " D del  T test  S save  R reload  Z zoom  Q quit", true)
+  line(H - 1, " ↑↓ select  Shift+↑↓ move  Enter edit  A add", true)
+  line(H, " N name  D del  T test  S save  Z zoom  Q quit", true)
 end
 
 local function ask(question)
@@ -217,6 +217,65 @@ local function ask(question)
     if c and c:lower() == "y" then return true end
     if c and c:lower() == "n" then return false end
   end
+end
+
+local function promptText(question, text)
+  text = text or ""
+  while true do
+    line(H - 2, " " .. question .. text .. "_", true)
+    local ch, code, int = readKey()
+    if int then return nil end
+    local c = charOf(ch)
+    if code == keys.enter or code == keys.numpadenter then return text
+    elseif code == keys.x and keyboard.isControlDown() then return nil
+    elseif code == keys.back then text = text:sub(1, -2)
+    elseif c and c:match("[%w%-_%.]") and #text < 24 then text = text .. c end
+  end
+end
+
+local save -- defined below
+
+-- name a redstone I/O from inside prio; returns the new name or nil, message
+local function nameIO(addr)
+  local _, nameOf = prio.names()
+  local current = nameOf[addr]
+  local name = promptText("Name for " .. addr:sub(1, 8) .. ": ", current or "")
+  if not name or name == "" or name == current then return nil, "Naming cancelled" end
+
+  local byName = prio.names()
+  if byName[name] and byName[name] ~= addr then
+    if not ask("'" .. name .. "' is used by " .. byName[name]:sub(1, 8) .. ". Move it here?") then
+      return nil, "Naming cancelled"
+    end
+  end
+
+  -- entries that point at this I/O switch to the new name; entries that used
+  -- the name for another I/O keep pointing at that I/O
+  local movedFrom = byName[name] ~= addr and byName[name] or nil
+  local affected, keepOld = {}, {}
+  for _, e in ipairs(entries) do
+    if movedFrom and e.redstone == name then keepOld[#keepOld + 1] = e
+    elseif e.redstone ~= name and prio.resolve(e.redstone) == addr then affected[#affected + 1] = e end
+  end
+  local removed = prio.setName(name, addr)
+  for _, e in ipairs(affected) do e.redstone = name end
+  for _, e in ipairs(keepOld) do
+    e.redstone = prio.ref(movedFrom)
+    affected[#affected + 1] = e
+  end
+
+  local msg = "Named " .. addr:sub(1, 8) .. " '" .. name .. "'"
+  if #removed > 0 then msg = msg .. " (was " .. table.concat(removed, ", ") .. ")" end
+  if #affected > 0 then
+    -- keep the saved list in sync, or the service can't find a removed name
+    if not dirty or ask("List has unsaved changes. Save them now?") then
+      save()
+    else
+      dirty = true
+      msg = msg .. " - press S to save"
+    end
+  end
+  return name, msg
 end
 
 ---------------------------------------------------------------- edit form
@@ -262,7 +321,7 @@ local function editForm(entry, title)
     line(5, " Side    : ◀ " .. sideList[sideIdx] .. " ▶", field == 3)
     line(6, "")
     line(7, field == 1 and " Type the circuit number"
-      or field == 2 and " ←→ pick redstone I/O, or type name/prefix"
+      or field == 2 and " ←→ pick, or type name/prefix. Ctrl+N: name it"
       or " ←→ pick the output side")
     for y = 8, H - 3 do line(y, "") end
     line(H - 2, " " .. msg)
@@ -275,6 +334,22 @@ local function editForm(entry, title)
     msg = ""
     if code == keys.x and keyboard.isControlDown() then
       return nil
+    elseif code == keys.n and keyboard.isControlDown() then
+      local addr
+      if typed ~= "" then addr = prio.resolve(typed)
+      elseif addrs[addrIdx] == false then addr = prio.resolve(keepRef)
+      else addr = addrs[addrIdx] end
+      if not addr then
+        msg = "Pick a redstone I/O first"; field = 2
+      else
+        local name, m = nameIO(addr)
+        msg = m or ""
+        if name then
+          typed = ""
+          if addrs[addrIdx] == false then keepRef = name end
+          for i, a in ipairs(addrs) do if a == addr then addrIdx = i end end
+        end
+      end
     elseif code == keys.tab or code == keys.down then
       field = field % 3 + 1
     elseif code == keys.up then
@@ -328,7 +403,7 @@ local function load()
   return true
 end
 
-local function save()
+function save()
   local ok, err = prio.write(entries)
   if ok then
     dirty = false
@@ -410,6 +485,15 @@ local function main()
         end
       elseif c == "t" then
         test()
+      elseif c == "n" and entries[sel] then
+        local addr = prio.resolve(entries[sel].redstone)
+        if not addr then
+          status = "Can't name it: redstone I/O not found"
+        else
+          drawList()
+          local _, m = nameIO(addr)
+          status = m or ""
+        end
       elseif c == "s" then
         save()
       elseif c == "r" then

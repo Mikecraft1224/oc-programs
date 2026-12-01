@@ -187,6 +187,26 @@ function M.names()
   return namesCache, nameOfCache
 end
 
+-- give addr the name; other names of addr are removed (rename).
+-- If the name belonged to another component, it moves. Returns removed names.
+function M.setName(name, addr)
+  local byName = M.names()
+  local new, removed = {}, {}
+  for n, a in pairs(byName) do
+    if n ~= name then
+      if a == addr then removed[#removed + 1] = n else new[n] = a end
+    end
+  end
+  new[name] = addr
+  fs.makeDirectory(fs.path(NAMES))
+  local f, err = io.open(NAMES, "w")
+  if not f then error("cannot write " .. NAMES .. ": " .. tostring(err), 0) end
+  f:write(ser.serialize(new))
+  f:close()
+  namesStamp = nil -- reload on next use
+  return removed
+end
+
 -- name, full address or address prefix -> full redstone address
 function M.resolve(ref)
   local byName = M.names()

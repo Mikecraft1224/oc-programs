@@ -40,6 +40,7 @@ EDITOR KEYS
   Enter          edit entry
   A              add entry below the selection
   D              delete entry
+  N              name the entry's redstone I/O
   T              test: turn the output on for
                  one second
   S              save
@@ -52,7 +53,25 @@ EDITOR KEYS
   between fields, Left/Right picks a redstone
   I/O or side, Enter saves, Ctrl+X cancels.
   Instead of picking, you can type a name or
-  the start of an address.
+  the start of an address. Ctrl+N names the
+  picked I/O.
+
+NAMING
+  N (or Ctrl+N while editing) gives a redstone
+  I/O a name, the same as the label command.
+  Entries using that I/O switch to the name.
+
+  Giving an I/O a new name replaces its old
+  one. Other programs that used the old name
+  need updating.
+
+  If the name belonged to another I/O, it
+  moves; entries that used it keep pointing
+  at their old I/O.
+
+  The list is saved right away so the service
+  keeps working. With other unsaved changes,
+  you are asked first.
 
   The service uses the saved list. Changes are
   picked up within a second after saving.
@@ -80,6 +99,7 @@ SERVICE
 FILES
   /etc/prio.json            the priority list
   /etc/rc.d/priority.lua    the service
+  /etc/names.cfg            I/O names
   /etc/prio.cfg             editor settings
                             (zoom level)
   /tmp/priority.state       live state shown
