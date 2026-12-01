@@ -44,6 +44,8 @@ EDITOR KEYS
                  one second
   S              save
   R              reload the list from the file
+  Z              zoom: cycle text sizes on
+                 bigger screens (remembered)
   Q              quit
 
   In the edit screen: Tab or Up/Down moves
@@ -78,6 +80,8 @@ SERVICE
 FILES
   /etc/prio.json            the priority list
   /etc/rc.d/priority.lua    the service
+  /etc/prio.cfg             editor settings
+                            (zoom level)
   /tmp/priority.state       live state shown
                             by the editor
 

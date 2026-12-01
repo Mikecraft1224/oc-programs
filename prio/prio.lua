@@ -73,6 +73,71 @@ local W, H
 local fg0, bg0 = gpu.getForeground(), gpu.getBackground()
 local sel, scroll = 1, 0
 
+---------------------------------------------------------------- zoom
+
+-- Lower resolution = bigger text. Pick a resolution with the same shape as
+-- the screen so text fills it. Levels: minimum rows shown (1 = biggest text).
+local ZOOM_ROWS = { 16, 24, 32, 48 }
+local MIN_W, MIN_H = 50, 16 -- the layout needs at least this much
+local CFG = "/etc/prio.cfg"
+local origW, origH = gpu.getResolution()
+local zoom = 1
+
+local function loadCfg()
+  local f = io.open(CFG)
+  if not f then return {} end
+  local ok, t = pcall(require("serialization").unserialize, f:read("*a"))
+  f:close()
+  return ok and type(t) == "table" and t or {}
+end
+
+local function saveCfg(t)
+  local f = io.open(CFG, "w")
+  if f then f:write(require("serialization").serialize(t)); f:close() end
+end
+
+local function zoomResolution(minRows)
+  local maxW, maxH = gpu.maxResolution()
+  local aw, ah = 1, 1
+  local screen = gpu.getScreen and gpu.getScreen()
+  if screen then
+    local ok, w, h = pcall(component.invoke, screen, "getAspectRatio")
+    if ok and w and h then aw, ah = w, h end
+  end
+  -- characters are twice as tall as wide; ~0.25 block per screen is border
+  local ratio = 2 * (aw - 0.25) / (ah - 0.25)
+  local rows = minRows
+  local cols = math.floor(rows * ratio + 0.5)
+  if cols < MIN_W then cols = MIN_W; rows = math.floor(cols / ratio + 0.5) end
+  if cols > maxW then cols = maxW; rows = math.floor(cols / ratio + 0.5) end
+  if rows > maxH then rows = maxH; cols = math.min(maxW, math.floor(rows * ratio + 0.5)) end
+  return math.max(cols, math.min(MIN_W, maxW)), math.max(rows, math.min(MIN_H, maxH))
+end
+
+local function applyZoom()
+  local w, h = zoomResolution(ZOOM_ROWS[zoom])
+  local cw, ch = gpu.getResolution()
+  if w ~= cw or h ~= ch then pcall(gpu.setResolution, w, h) end
+  W, H = gpu.getResolution()
+  gpu.fill(1, 1, W, H, " ")
+end
+
+-- next zoom level that actually changes the resolution
+local function nextZoom()
+  local current = { gpu.getResolution() }
+  for step = 1, #ZOOM_ROWS do
+    local z = (zoom - 1 + step) % #ZOOM_ROWS + 1
+    local w, h = zoomResolution(ZOOM_ROWS[z])
+    if w ~= current[1] or h ~= current[2] or z == 1 then
+      zoom = z
+      break
+    end
+  end
+  applyZoom()
+  local cfg = loadCfg(); cfg.zoom = zoom; saveCfg(cfg)
+  status = "Zoom " .. zoom .. " (" .. W .. "x" .. H .. ")"
+end
+
 local function fit(text, w)
   if ulen(text) > w then return usub(text, 1, w) end
   return text .. string.rep(" ", w - ulen(text))
@@ -140,7 +205,7 @@ local function drawList()
   if msg == "" and dirty then msg = "unsaved - press S to apply" end
   line(H - 2, " " .. msg)
   line(H - 1, " ↑↓ select  Shift+↑↓/+- move  Enter edit  A add", true)
-  line(H, " D delete  T test  S save  R reload  Q quit", true)
+  line(H, " D del  T test  S save  R reload  Z zoom  Q quit", true)
 end
 
 local function ask(question)
@@ -298,8 +363,9 @@ local function test()
 end
 
 local function main()
-  W, H = gpu.getResolution()
-  gpu.fill(1, 1, W, H, " ")
+  zoom = tonumber(loadCfg().zoom) or 1
+  if not ZOOM_ROWS[zoom] then zoom = 1 end
+  applyZoom()
   if not load() then
     -- don't let a broken file be overwritten by accident
     status = status .. "  (fix the file or press R)"
@@ -348,6 +414,8 @@ local function main()
         save()
       elseif c == "r" then
         if not dirty or (drawList() or ask("Discard unsaved changes?")) then load() end
+      elseif c == "z" then
+        nextZoom()
       elseif c == "q" then
         if not dirty then return end
         drawList()
@@ -359,6 +427,7 @@ local function main()
 end
 
 local ok, err = pcall(main)
+pcall(gpu.setResolution, origW, origH)
 gpu.setForeground(fg0)
 gpu.setBackground(bg0)
 term.clear()
