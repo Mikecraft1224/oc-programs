@@ -80,6 +80,10 @@ local function width(s)
   return w
 end
 local SIDES = { "down", "up", "north", "south", "west", "east" }
+local REF_FIELDS = { "interface", "redstone" } -- the component references in an entry
+
+local function sliceLabel(ref) return prio.label(ref, "interface") end
+local function redstoneLabel(ref) return prio.label(ref, "redstone") end
 
 local entries, dirty, status = {}, false, ""
 local W, H
@@ -201,15 +205,17 @@ local function drawList()
   local state = prio.readState()
   local title = " Priorities" .. (dirty and " [modified]" or "")
   local svc = serviceText(state) .. " "
+  -- the slice gets what the fixed columns leave over, split with the I/O
+  local sliceW = math.max(10, math.floor((W - 14) / 2))
   line(1, fit(title, W - width(svc)) .. svc, true)
-  line(2, "  #  Circuit Side   Redstone I/O")
+  line(2, "  # " .. fit("Slice", sliceW) .. " NC Side   Redstone I/O")
   for r = 1, rows do
     local i = scroll + r
     local e = entries[i]
     if e then
       local on = state and state.active == prio.key(e) and not dirty
-      line(2 + r, string.format("%s%2d  %-7s %-6s %s", on and "●" or " ", i,
-        prio.fmtNum(e.circuit), e.side, prio.label(e.redstone)), i == sel)
+      line(2 + r, string.format("%s%2d %s %-2d %-6s %s", on and "●" or " ", i,
+        fit(sliceLabel(e.interface), sliceW), #e.nc, e.side, redstoneLabel(e.redstone)), i == sel)
     elseif r == 2 and #entries == 0 then
       line(2 + r, "  (empty - press A to add an entry)")
     else
@@ -223,8 +229,8 @@ local function drawList()
   if msg == "" and state and state.error then msg = "service: " .. state.error end
   if msg == "" and dirty then msg = "unsaved - press S to apply" end
   line(H - 2, " " .. msg)
-  line(H - 1, " ↑↓ select  Shift+↑↓ move  Enter edit  A add", true)
-  line(H, " N name  D del  T test  S save  Z zoom  Q quit", true)
+  line(H - 1, " ↑↓ sel  Shift+↑↓ move  Enter edit  A add  D del", true)
+  line(H, " C rescan  N name  T test  S save  Z zoom  Q quit", true)
 end
 
 local function ask(question)
@@ -268,19 +274,21 @@ local function nameIO(addr)
     end
   end
 
-  -- entries that point at this I/O switch to the new name; entries that used
-  -- the name for another I/O keep pointing at that I/O
+  -- entries that point at this component switch to the new name; entries that
+  -- used the name for another component keep pointing at that one
   local movedFrom = byName[name] ~= addr and byName[name] or nil
   local affected, keepOld = {}, {}
   for _, e in ipairs(entries) do
-    if movedFrom and e.redstone == name then keepOld[#keepOld + 1] = e
-    elseif e.redstone ~= name and prio.resolve(e.redstone) == addr then affected[#affected + 1] = e end
+    for _, f in ipairs(REF_FIELDS) do
+      if movedFrom and e[f] == name then keepOld[#keepOld + 1] = { e, f }
+      elseif e[f] ~= name and prio.resolve(e[f]) == addr then affected[#affected + 1] = { e, f } end
+    end
   end
   local removed = prio.setName(name, addr)
-  for _, e in ipairs(affected) do e.redstone = name end
-  for _, e in ipairs(keepOld) do
-    e.redstone = prio.ref(movedFrom)
-    affected[#affected + 1] = e
+  for _, slot in ipairs(affected) do slot[1][slot[2]] = name end
+  for _, slot in ipairs(keepOld) do
+    slot[1][slot[2]] = prio.ref(movedFrom)
+    affected[#affected + 1] = slot
   end
 
   local msg = "Named " .. addr:sub(1, 8) .. " '" .. name .. "'"
@@ -297,24 +305,80 @@ local function nameIO(addr)
   return name, msg
 end
 
----------------------------------------------------------------- edit form
+---------------------------------------------------------------- pickers
 
-local function editForm(entry, title)
-  local circuit = entry and prio.fmtNum(entry.circuit) or ""
-  local addrs = prio.redstoneList()
-  local addrIdx, typed = 1, ""
-  local keepRef -- stored reference that isn't a connected component
-
-  if entry then
-    local addr = prio.resolve(entry.redstone)
+-- a left/right chooser over connected components, with typing as a fallback.
+-- Slot false means "keep the stored reference", for one that isn't connected.
+local function picker(ref, list, ctype, label, empty)
+  local p = { list = list, idx = 1, typed = "", ctype = ctype, label = label, empty = empty }
+  if ref then
+    local addr = prio.resolve(ref, ctype)
     local found = false
-    for i, a in ipairs(addrs) do if a == addr then addrIdx = i; found = true end end
+    for i, a in ipairs(list) do if a == addr then p.idx = i; found = true end end
     if not found then
-      keepRef = entry.redstone
-      table.insert(addrs, 1, false) -- slot 1 = keep the old reference
-      addrIdx = 1
+      p.keep = ref
+      table.insert(p.list, 1, false) -- slot 1 = keep the old reference
+      p.idx = 1
     end
   end
+  return p
+end
+
+local function pickerText(p)
+  if p.typed ~= "" then return p.typed .. "_" end
+  if #p.list == 0 then return p.empty end
+  if p.list[p.idx] == false then return "◀ " .. p.label(p.keep) .. " ▶" end
+  return "◀ " .. p.label(prio.ref(p.list[p.idx])) .. " ▶"
+end
+
+-- the address the picker points at, if it resolves
+local function pickerAddr(p)
+  if p.typed ~= "" then return prio.resolve(p.typed, p.ctype) end
+  if p.list[p.idx] == false then return prio.resolve(p.keep, p.ctype) end
+  return p.list[p.idx] or nil
+end
+
+-- what to store for the current choice, or nil and a message
+local function pickerRef(p)
+  if p.typed ~= "" then
+    local addr = prio.resolve(p.typed, p.ctype)
+    if not addr then return nil, "Nothing matches '" .. p.typed .. "'" end
+    return prio.names()[p.typed] and p.typed or prio.ref(addr)
+  elseif p.list[p.idx] == false then
+    return p.keep
+  elseif p.list[p.idx] then
+    return prio.ref(p.list[p.idx])
+  end
+  return nil, "Nothing selected"
+end
+
+local function pickerKey(p, code, c)
+  if (code == keys.left or code == keys.right) and #p.list > 0 then
+    p.typed = ""
+    p.idx = (p.idx - 1 + (code == keys.left and -1 or 1)) % #p.list + 1
+  elseif code == keys.back then
+    p.typed = p.typed:sub(1, -2)
+  elseif c and c:match("[%w%-_%.]") then
+    p.typed = p.typed .. c
+  end
+end
+
+---------------------------------------------------------------- edit form
+
+local function ncText(nc)
+  if not nc then return "(not read yet)" end
+  if #nc == 0 then return "none - the subnet is empty" end
+  local parts = {}
+  for _, n in ipairs(nc) do parts[#parts + 1] = prio.itemText(n) end
+  return table.concat(parts, ", ")
+end
+
+local function editForm(entry, title)
+  local slice = picker(entry and entry.interface, prio.interfaceList(), "interface",
+    sliceLabel, "(no ME interface connected)")
+  local rs = picker(entry and entry.redstone, prio.redstoneList(), "redstone",
+    redstoneLabel, "(no redstone I/O connected)")
+  local pickers = { slice, rs }
 
   local sideList = { table.unpack(SIDES) }
   local sideIdx = 2 -- up
@@ -324,25 +388,42 @@ local function editForm(entry, title)
     if not found then sideList[#sideList + 1] = entry.side; sideIdx = #sideList end
   end
 
+  -- an entry keeps the non-consumables it was saved with; picking a different
+  -- slice reads that slice's subnet instead. Coming back to the slice the
+  -- entry was saved with restores them, rather than reading the subnet again.
+  local savedRef = entry and entry.interface or nil
+  local savedNc = entry and entry.nc or nil
+  local nc, ncFrom = savedNc, savedRef
+
   local field, msg = 1, ""
   W, H = gpu.getResolution()
   while true do
-    local shown
-    if typed ~= "" then shown = typed .. "_"
-    elseif #addrs == 0 then shown = "(no redstone I/O connected)"
-    elseif addrs[addrIdx] == false then shown = "◀ " .. prio.label(keepRef) .. " ▶"
-    else shown = "◀ " .. prio.label(prio.ref(addrs[addrIdx])) .. " ▶" end
+    local ref = pickerRef(slice)
+    if ref and ref ~= ncFrom then
+      if ref == savedRef then
+        nc, ncFrom = savedNc, savedRef
+        msg = "Kept the stored non-consumables (C on the list rereads them)"
+      else
+        local got, err = prio.capture(ref)
+        if got then
+          nc, ncFrom = got, ref
+          msg = "Read " .. #got .. " non-consumable" .. (#got == 1 and "" or "s") .. " from the slice"
+        else
+          nc, ncFrom, msg = nil, nil, tostring(err)
+        end
+      end
+    end
 
     line(1, " " .. title, true)
     line(2, "")
-    line(3, " Circuit : " .. circuit .. (field == 1 and "_" or ""), field == 1)
-    line(4, " Address : " .. shown, field == 2)
+    line(3, " Slice   : " .. pickerText(slice), field == 1)
+    line(4, " Redstone: " .. pickerText(rs), field == 2)
     line(5, " Side    : ◀ " .. sideList[sideIdx] .. " ▶", field == 3)
-    line(6, "")
-    line(7, field == 1 and " Type the circuit number"
-      or field == 2 and " ←→ pick, or type name/prefix. Ctrl+N: name it"
-      or " ←→ pick the output side")
-    for y = 8, H - 3 do line(y, "") end
+    line(6, " NC      : " .. ncText(nc))
+    line(7, "")
+    line(8, field == 3 and " ←→ pick the output side"
+      or " ←→ pick, or type name/prefix. Ctrl+N: name it")
+    for y = 9, H - 3 do line(y, "") end
     line(H - 2, " " .. msg)
     line(H - 1, "")
     line(H, " Tab/↑↓ field  ←→ choose  Enter OK  Ctrl+X cancel", true)
@@ -354,19 +435,19 @@ local function editForm(entry, title)
     if code == keys.x and keyboard.isControlDown() then
       return nil
     elseif code == keys.n and keyboard.isControlDown() then
-      local addr
-      if typed ~= "" then addr = prio.resolve(typed)
-      elseif addrs[addrIdx] == false then addr = prio.resolve(keepRef)
-      else addr = addrs[addrIdx] end
-      if not addr then
-        msg = "Pick a redstone I/O first"; field = 2
+      local p = pickers[field]
+      local addr = p and pickerAddr(p)
+      if not p then
+        msg = "Pick a slice or redstone I/O first"
+      elseif not addr then
+        msg = "Nothing picked to name"
       else
         local name, m = nameIO(addr)
         msg = m or ""
         if name then
-          typed = ""
-          if addrs[addrIdx] == false then keepRef = name end
-          for i, a in ipairs(addrs) do if a == addr then addrIdx = i end end
+          p.typed = ""
+          if p.list[p.idx] == false then p.keep = name end
+          for i, a in ipairs(p.list) do if a == addr then p.idx = i end end
         end
       end
     elseif code == keys.tab or code == keys.down then
@@ -374,35 +455,21 @@ local function editForm(entry, title)
     elseif code == keys.up then
       field = (field - 2) % 3 + 1
     elseif code == keys.enter or code == keys.numpadenter then
-      local num = tonumber(circuit)
-      local ref
-      if typed ~= "" then
-        local addr = prio.resolve(typed)
-        if addr then
-          ref = prio.names()[typed] and typed or prio.ref(addr)
-        else
-          msg = "No redstone I/O matches '" .. typed .. "'"; field = 2
-        end
-      elseif addrs[addrIdx] == false then
-        ref = keepRef
-      elseif addrs[addrIdx] then
-        ref = prio.ref(addrs[addrIdx])
+      local sliceRef, sliceErr = pickerRef(slice)
+      local rsRef, rsErr = pickerRef(rs)
+      if not sliceRef then
+        msg = "Slice: " .. sliceErr; field = 1
+      elseif not rsRef then
+        msg = "Redstone: " .. rsErr; field = 2
       else
-        msg = "No redstone I/O selected"; field = 2
+        return { interface = sliceRef, redstone = rsRef, side = sideList[sideIdx], nc = nc or {} }
       end
-      if not num then msg = "Circuit must be a number"; field = 1 end
-      if num and ref then return { circuit = num, redstone = ref, side = sideList[sideIdx] } end
-    elseif field == 1 then
-      if code == keys.back then circuit = circuit:sub(1, -2)
-      elseif c and c:match("%d") and #circuit < 6 then circuit = circuit .. c end
-    elseif field == 2 then
-      if (code == keys.left or code == keys.right) and #addrs > 0 then
-        typed = ""
-        addrIdx = (addrIdx - 1 + (code == keys.left and -1 or 1)) % #addrs + 1
-      elseif code == keys.back then typed = typed:sub(1, -2)
-      elseif c and c:match("[%w%-_%.]") then typed = typed .. c end
-    elseif code == keys.left or code == keys.right then
-      sideIdx = (sideIdx - 1 + (code == keys.left and -1 or 1)) % #sideList + 1
+    elseif field == 3 then
+      if code == keys.left or code == keys.right then
+        sideIdx = (sideIdx - 1 + (code == keys.left and -1 or 1)) % #sideList + 1
+      end
+    else
+      pickerKey(pickers[field], code, c)
     end
   end
 end
@@ -410,6 +477,7 @@ end
 ---------------------------------------------------------------- actions
 
 local function load()
+  prio.forget() -- pick up blocks renamed since the editor opened
   local ok, list, exists = pcall(prio.read)
   if not ok then
     status = tostring(list)
@@ -444,16 +512,29 @@ local function test()
   local e = entries[sel]
   if not e then return end
   local side = sides[e.side]
-  local addr = prio.resolve(e.redstone)
+  local addr = prio.resolve(e.redstone, "redstone")
   if not side then status = "Unknown side: " .. e.side return end
-  if not addr or not prio.connected(e.redstone) then status = "Redstone I/O is not connected" return end
+  if not addr or not prio.connected(e.redstone, "redstone") then status = "Redstone I/O is not connected" return end
   status = "Testing: pulsing " .. e.side .. " for 1s..."
   drawList()
   local rs = component.proxy(addr)
   rs.setOutput(side, 15)
   os.sleep(1)
   rs.setOutput(side, 0)
-  status = "Tested circuit " .. prio.fmtNum(e.circuit) .. " -> " .. e.side
+  status = "Tested " .. sliceLabel(e.interface) .. " -> " .. e.side
+end
+
+-- read the slice's non-consumables again, after its contents changed for good
+local function rescan(e)
+  local nc, err = prio.capture(e.interface)
+  if not nc then
+    status = tostring(err)
+    return
+  end
+  e.nc = nc
+  dirty = true
+  status = "Read " .. #nc .. " non-consumable" .. (#nc == 1 and "" or "s")
+    .. (#nc > 0 and (": " .. ncText(nc)) or " - the subnet is empty")
 end
 
 local function main()
@@ -498,14 +579,16 @@ local function main()
         end
       elseif (c == "d" or code == keys.delete) and entries[sel] then
         drawList()
-        if ask("Delete entry #" .. sel .. " (circuit " .. prio.fmtNum(entries[sel].circuit) .. ")?") then
+        if ask("Delete entry #" .. sel .. " (" .. sliceLabel(entries[sel].interface) .. ")?") then
           table.remove(entries, sel)
           dirty = true
         end
+      elseif c == "c" and entries[sel] then
+        rescan(entries[sel])
       elseif c == "t" then
         test()
       elseif c == "n" and entries[sel] then
-        local addr = prio.resolve(entries[sel].redstone)
+        local addr = prio.resolve(entries[sel].redstone, "redstone")
         if not addr then
           status = "Can't name it: redstone I/O not found"
         else

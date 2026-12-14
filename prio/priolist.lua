@@ -1,6 +1,9 @@
 -- priolist: shared code for the priority service and editor
--- List format (/etc/prio.json): [[circuit, "redstone name|address|prefix", "side"], ...]
--- highest priority first
+-- List format (/etc/prio.json), highest priority first:
+--   [["interface", "redstone", "side", [["item", damage, size], ...]], ...]
+-- Interface and redstone are a name, a full address or the start of one. The
+-- last field is the slice's non-consumables: what was in its subnet when the
+-- entry was added (see M.capture). Anything beyond them is work waiting.
 
 local component = require("component")
 local fs = require("filesystem")
@@ -123,7 +126,8 @@ end
 
 ---------------------------------------------------------------- list file
 
--- returns { {circuit=, redstone=, side=}, ... }; empty list if the file doesn't exist
+-- returns { {interface=, redstone=, side=, nc={{name=,damage=,size=},...}}, ... }
+-- empty list if the file doesn't exist
 function M.read(path)
   if not path then M.migrate() end
   path = path or M.path
@@ -136,10 +140,24 @@ function M.read(path)
   local v = decode(data)
   if type(v) ~= "table" then error(path .. ": expected a list", 0) end
   for i, e in ipairs(v) do
-    if type(e) ~= "table" or type(e[1]) ~= "number" or type(e[2]) ~= "string" or type(e[3]) ~= "string" then
-      error(path .. ": entry " .. i .. " is not [number, \"redstone\", \"side\"]", 0)
+    if type(e) == "table" and type(e[1]) == "number" then
+      error(path .. ": entry " .. i .. " is from an older prio that listed circuits."
+        .. " Delete " .. path .. " and build the list again.", 0)
     end
-    list[#list + 1] = { circuit = e[1], redstone = e[2], side = e[3] }
+    if type(e) ~= "table" or type(e[1]) ~= "string" or type(e[2]) ~= "string" or type(e[3]) ~= "string" then
+      error(path .. ": entry " .. i .. " is not [\"interface\", \"redstone\", \"side\"]", 0)
+    end
+    local raw = e[4]
+    if raw == nil then raw = {} end
+    if type(raw) ~= "table" then error(path .. ": entry " .. i .. ": non-consumables must be a list", 0) end
+    local nc = {}
+    for j, n in ipairs(raw) do
+      if type(n) ~= "table" or type(n[1]) ~= "string" or type(n[2]) ~= "number" then
+        error(path .. ": entry " .. i .. " non-consumable " .. j .. " is not [\"item\", damage, size]", 0)
+      end
+      nc[#nc + 1] = { name = n[1], damage = n[2], size = tonumber(n[3]) or 1 }
+    end
+    list[#list + 1] = { interface = e[1], redstone = e[2], side = e[3], nc = nc }
   end
   return list, true
 end
@@ -148,7 +166,12 @@ function M.write(list, path)
   path = path or M.path
   local lines = {}
   for i, e in ipairs(list) do
-    lines[i] = "  [" .. M.fmtNum(e.circuit) .. ", " .. jsonStr(e.redstone) .. ", " .. jsonStr(e.side) .. "]"
+    local nc = {}
+    for j, n in ipairs(e.nc or {}) do
+      nc[j] = "[" .. jsonStr(n.name) .. ", " .. M.fmtNum(n.damage) .. ", " .. M.fmtNum(n.size) .. "]"
+    end
+    lines[i] = "  [" .. jsonStr(e.interface) .. ", " .. jsonStr(e.redstone) .. ", "
+      .. jsonStr(e.side) .. ", [" .. table.concat(nc, ", ") .. "]]"
   end
   fs.makeDirectory(fs.path(path))
   local f, err = io.open(path, "w")
@@ -164,7 +187,7 @@ function M.stamp()
 end
 
 function M.key(e)
-  return e and (M.fmtNum(e.circuit) .. "|" .. e.redstone .. "|" .. e.side) or ""
+  return e and (e.interface .. "|" .. e.redstone .. "|" .. e.side) or ""
 end
 
 ---------------------------------------------------------------- names
@@ -207,17 +230,18 @@ function M.setName(name, addr)
   return removed
 end
 
--- name, full address or address prefix -> full redstone address
-function M.resolve(ref)
+-- name, full address or address prefix -> full address
+-- ctype narrows the lookup to one component type ("redstone", "interface")
+function M.resolve(ref, ctype)
   local byName = M.names()
   if byName[ref] then return byName[ref] end
-  local ok, addr = pcall(component.get, ref, "redstone")
+  local ok, addr = pcall(component.get, ref, ctype)
   if ok and addr then return addr end
-  return nil, "no redstone component '" .. tostring(ref) .. "'"
+  return nil, "no " .. (ctype and (ctype .. " ") or "") .. "component '" .. tostring(ref) .. "'"
 end
 
-function M.connected(ref)
-  local addr = M.resolve(ref)
+function M.connected(ref, ctype)
+  local addr = M.resolve(ref, ctype)
   if not addr then return false end
   local ok, t = pcall(component.type, addr)
   return ok and t ~= nil
@@ -230,9 +254,9 @@ function M.ref(addr)
 end
 
 -- human readable label for a stored reference
-function M.label(ref)
+function M.label(ref, ctype)
   local byName, nameOf = M.names()
-  local addr = byName[ref] or M.resolve(ref)
+  local addr = byName[ref] or M.resolve(ref, ctype)
   local text
   if byName[ref] then
     text = ref .. " (" .. byName[ref]:sub(1, 8) .. ")"
@@ -241,7 +265,7 @@ function M.label(ref)
   else
     text = ref:sub(1, 8)
   end
-  if not M.connected(ref) then text = text .. " MISSING" end
+  if not M.connected(ref, ctype) then text = text .. " MISSING" end
   return text
 end
 
@@ -254,6 +278,102 @@ function M.redstoneList()
     return (nameOf[a] or ("~" .. a)) < (nameOf[b] or ("~" .. b))
   end)
   return r
+end
+
+---------------------------------------------------------------- slices
+
+-- An ME interface cannot tell us the block's own name: the component has no
+-- method for it. Display names are known only to the interface terminal,
+-- which addresses interfaces by coordinates and not by component address, so
+-- a slice is shown by the name given to it here with label, or N in prio.
+
+-- proxies are cached: the service asks for the same ones every second
+local proxyCache = {}
+
+-- drop the cache, e.g. after the list or the names file changed
+function M.forget()
+  proxyCache = {}
+end
+
+function M.proxy(ref, ctype)
+  local hit = proxyCache[ctype .. "|" .. ref]
+  if hit then return hit end
+  local addr, err = M.resolve(ref, ctype)
+  if not addr then return nil, err end
+  local ok, p = pcall(component.proxy, addr)
+  if not ok or not p then return nil, "cannot reach " .. ctype .. " '" .. tostring(ref) .. "'" end
+  proxyCache[ctype .. "|" .. ref] = p
+  return p
+end
+
+-- the subnet behind a stored interface reference, or nil, message
+function M.subnet(ref)
+  local me, err = M.proxy(ref, "interface")
+  if not me then return nil, err end
+  if not me.getItemsInNetwork then return nil, "'" .. tostring(ref) .. "' cannot list its subnet" end
+  return me
+end
+
+-- all connected ME interfaces that can list their subnet, named ones first
+function M.interfaceList()
+  local _, nameOf = M.names()
+  local function sortKey(addr)
+    return nameOf[addr] or ("~" .. addr)
+  end
+  local r = {}
+  for addr in component.list("interface") do
+    local ok, me = pcall(component.proxy, addr)
+    if ok and me and me.getItemsInNetwork then r[#r + 1] = addr end
+  end
+  table.sort(r, function(a, b) return sortKey(a) < sortKey(b) end)
+  return r
+end
+
+---------------------------------------------------------------- non-consumables
+
+-- everything in the slice's subnet right now, as its non-consumables.
+-- Capture while the slice is idle, or waiting work gets stored as permanent.
+function M.capture(ref)
+  local me, err = M.subnet(ref)
+  if not me then return nil, err end
+  local items = me.getItemsInNetwork()
+  local nc = {}
+  for i = 1, items.n or #items do
+    local item = items[i]
+    local size = tonumber(item.size) or 1
+    if item.name and size > 0 then
+      nc[#nc + 1] = { name = item.name, damage = tonumber(item.damage) or 0, size = size }
+    end
+  end
+  table.sort(nc, function(a, b)
+    if a.name ~= b.name then return a.name < b.name end
+    return a.damage < b.damage
+  end)
+  return nc
+end
+
+function M.itemText(n)
+  return (n.name:match("[^:]+$") or n.name) .. "/" .. M.fmtNum(n.damage)
+    .. (n.size > 1 and (" x" .. M.fmtNum(n.size)) or "")
+end
+
+-- what the slice holds beyond its non-consumables counts as work waiting
+function M.busy(entry)
+  local me, err = M.subnet(entry.interface)
+  if not me then error(err, 0) end
+  local allow = {}
+  for _, n in ipairs(entry.nc) do allow[n.name .. "/" .. n.damage] = n.size end
+  local items = me.getItemsInNetwork()
+  for i = 1, items.n or #items do
+    local item = items[i]
+    local key = (item.name or "") .. "/" .. (tonumber(item.damage) or 0)
+    if (tonumber(item.size) or 1) > (allow[key] or 0) then return true end
+  end
+  if me.getFluidsInNetwork then
+    local fluids = me.getFluidsInNetwork()
+    if (fluids.n or #fluids) > 0 then return true end
+  end
+  return false
 end
 
 ---------------------------------------------------------------- service state
