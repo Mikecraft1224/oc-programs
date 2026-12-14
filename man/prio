@@ -56,6 +56,22 @@ NON-CONSUMABLES
   one circuit still reports work when more of
   the same circuit arrive as input.
 
+  The NC column shows the first non-consumable,
+  and +N when the slice has more. "none" means
+  nothing was stored, so anything at all in
+  that subnet counts as work. A slice needs no
+  non-consumable: it is known by its interface.
+
+  An item shows as item#meta until it is given
+  a name. On the NC field in the edit screen,
+  Left and Right pick one of the slice's items
+  and Ctrl+N names it; an empty name clears it
+  again. The name is a label only, nothing
+  matches on it, and because it belongs to the
+  item it shows for every slice holding it.
+  Names live in /etc/prio.cfg, so they are kept
+  even if the edit is cancelled.
+
   Any fluid in the subnet always counts as work
   waiting.
 
@@ -69,19 +85,21 @@ EDITOR KEYS
   D              delete entry
   C              read the slice's
                  non-consumables again
-  N              name the entry's redstone I/O
   T              test: turn the output on for
                  one second
   S              save
+  H              show or hide the addresses of
+                 named components
   R              reload the list from the file
   Z              zoom: cycle text sizes on
                  bigger screens (remembered)
   Q              quit
 
   In the edit screen: Tab or Up/Down moves
-  between fields, Left/Right picks a slice,
-  redstone I/O or side, Enter saves, Ctrl+X
-  cancels. Instead of picking, you can type a
+  between the Slice, Redstone, Side and NC
+  fields, Left/Right picks a slice, redstone
+  I/O, side or non-consumable, Enter saves,
+  Ctrl+X cancels. Instead of picking, you can type a
   name or the start of an address. Ctrl+N names
   the picked slice or I/O.
 
@@ -97,14 +115,25 @@ NAMING
   address, so there is nothing to match them
   up with. Name the slices here instead.
 
-  N (or Ctrl+N while editing) gives a component
-  a name, the same as the label command.
-  Entries using it switch to the name. Slices
-  are named from the edit screen, with Ctrl+N
-  on the Slice field; N in the list names the
-  entry's redstone I/O.
+  Naming is done from the edit screen only:
+  put the cursor on the Slice or Redstone field
+  and press Ctrl+N. That gives the component a
+  name, the same as the label command, and
+  entries using it switch to the name.
 
-  A slice with no name shows as its address.
+  The name box starts with the current name, so
+  Ctrl+N renames as well as names. Left, Right,
+  Home and End move within it and Delete cuts
+  the character ahead, so a name can be changed
+  at the front without retyping the rest.
+
+  H hides the address after a name, for a
+  shorter list. It is remembered in
+  /etc/prio.cfg.
+
+  A component with no name shows as the first
+  8 characters of its address, which is enough
+  to name it with label from the shell.
 
   Giving a component a new name replaces its
   old one. Other programs that used the old
@@ -136,7 +165,8 @@ LIST FILE
   address or the start of one), the side to
   output on - down, up, north, south, west or
   east - and the slice's non-consumables as
-  [item, damage, count].
+  [item, damage, count]. The editor shows that
+  last part as item#damage xcount.
 
 SERVICE
   rc priority start     start now
@@ -154,7 +184,8 @@ FILES
   /etc/rc.d/priority.lua    the service
   /etc/names.cfg            component names
   /etc/prio.cfg             editor settings
-                            (zoom level)
+                            (zoom, addresses,
+                            item names)
   /tmp/priority.state       live state shown
                             by the editor
 

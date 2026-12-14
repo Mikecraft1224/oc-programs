@@ -254,14 +254,17 @@ function M.ref(addr)
 end
 
 -- human readable label for a stored reference
+-- Set M.showAddr false to leave the address out of a named component's label;
+-- an unnamed one still shows its address, having nothing else to show.
+M.showAddr = true
+
 function M.label(ref, ctype)
   local byName, nameOf = M.names()
   local addr = byName[ref] or M.resolve(ref, ctype)
+  local name = byName[ref] and ref or (addr and nameOf[addr])
   local text
-  if byName[ref] then
-    text = ref .. " (" .. byName[ref]:sub(1, 8) .. ")"
-  elseif addr and nameOf[addr] then
-    text = nameOf[addr] .. " (" .. addr:sub(1, 8) .. ")"
+  if name then
+    text = M.showAddr and (name .. " (" .. (byName[ref] or addr):sub(1, 8) .. ")") or name
   else
     text = ref:sub(1, 8)
   end
@@ -352,9 +355,31 @@ function M.capture(ref)
   return nc
 end
 
-function M.itemText(n)
-  return (n.name:match("[^:]+$") or n.name) .. "/" .. M.fmtNum(n.damage)
-    .. (n.size > 1 and (" x" .. M.fmtNum(n.size)) or "")
+-- Non-consumables are items, not components, so they are not in names.cfg.
+-- The editor keeps their display names in /etc/prio.cfg, keyed by itemKey, and
+-- loads them in here. They are a label only: nothing matches on them.
+M.ncNames = {}
+
+function M.itemKey(n)
+  return n.name .. "#" .. M.fmtNum(n.damage)
+end
+
+-- the item as the game names it, e.g. gt.integrated_circuit#1
+function M.itemId(n)
+  return (n.name:match("[^:]+$") or n.name) .. "#" .. M.fmtNum(n.damage)
+end
+
+-- its display name if it has one, else its id. withCount appends " xN", which
+-- the list leaves off to save width; shown, the meta cannot read as a count.
+function M.itemText(n, withCount)
+  return (M.ncNames[M.itemKey(n)] or M.itemId(n))
+    .. (withCount and (" x" .. M.fmtNum(n.size)) or "")
+end
+
+-- one line for the list: the first non-consumable, and how many more
+function M.ncText(nc)
+  if #nc == 0 then return "none" end
+  return M.itemText(nc[1]) .. (#nc > 1 and (" +" .. (#nc - 1)) or "")
 end
 
 -- what the slice holds beyond its non-consumables counts as work waiting

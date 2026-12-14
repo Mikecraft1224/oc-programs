@@ -155,6 +155,14 @@ local function nextZoom()
   status = "Zoom " .. zoom .. " (" .. W .. "x" .. H .. ")"
 end
 
+-- addresses are noise once a component is named, but they are all an unnamed
+-- one has, so hiding them only affects the named
+local function toggleAddr()
+  prio.showAddr = not prio.showAddr
+  local cfg = loadCfg(); cfg.showAddr = prio.showAddr; saveCfg(cfg)
+  status = prio.showAddr and "Showing addresses" or "Hiding addresses of named components"
+end
+
 local function fit(text, w)
   local out, used = {}, 0
   for ch in chars(text) do
@@ -205,17 +213,20 @@ local function drawList()
   local state = prio.readState()
   local title = " Priorities" .. (dirty and " [modified]" or "")
   local svc = serviceText(state) .. " "
-  -- the slice gets what the fixed columns leave over, split with the I/O
-  local sliceW = math.max(10, math.floor((W - 14) / 2))
+  -- "●nn ", the gaps and the side are fixed; slice, NC and I/O share the rest
+  local rest = math.max(24, W - 13)
+  local sliceW = math.max(8, math.floor(rest * 0.35))
+  local ncW = math.max(6, math.floor(rest * 0.30))
   line(1, fit(title, W - width(svc)) .. svc, true)
-  line(2, "  # " .. fit("Slice", sliceW) .. " NC Side   Redstone I/O")
+  line(2, "  # " .. fit("Slice", sliceW) .. " " .. fit("NC", ncW) .. " Side   Redstone I/O")
   for r = 1, rows do
     local i = scroll + r
     local e = entries[i]
     if e then
       local on = state and state.active == prio.key(e) and not dirty
-      line(2 + r, string.format("%s%2d %s %-2d %-6s %s", on and "●" or " ", i,
-        fit(sliceLabel(e.interface), sliceW), #e.nc, e.side, redstoneLabel(e.redstone)), i == sel)
+      line(2 + r, string.format("%s%2d %s %s %-6s %s", on and "●" or " ", i,
+        fit(sliceLabel(e.interface), sliceW), fit(prio.ncText(e.nc), ncW),
+        e.side, redstoneLabel(e.redstone)), i == sel)
     elseif r == 2 and #entries == 0 then
       line(2 + r, "  (empty - press A to add an entry)")
     else
@@ -230,7 +241,7 @@ local function drawList()
   if msg == "" and dirty then msg = "unsaved - press S to apply" end
   line(H - 2, " " .. msg)
   line(H - 1, " ↑↓ sel  Shift+↑↓ move  Enter edit  A add  D del", true)
-  line(H, " C rescan  N name  T test  S save  Z zoom  Q quit", true)
+  line(H, " C rescan  T test  S save  H addr  Z zoom  Q quit", true)
 end
 
 local function ask(question)
@@ -244,17 +255,33 @@ local function ask(question)
   end
 end
 
+-- Names are ASCII only (see the filter below), so a byte index is a cursor.
+-- pos is the position the next character goes in, 1..#text+1.
 local function promptText(question, text)
   text = text or ""
+  local pos = #text + 1
   while true do
-    line(H - 2, " " .. question .. text .. "_", true)
+    line(H - 2, " " .. question .. text:sub(1, pos - 1) .. "_" .. text:sub(pos), true)
     local ch, code, int = readKey()
     if int then return nil end
     local c = charOf(ch)
     if code == keys.enter or code == keys.numpadenter then return text
     elseif code == keys.x and keyboard.isControlDown() then return nil
-    elseif code == keys.back then text = text:sub(1, -2)
-    elseif c and c:match("[%w%-_%.]") and #text < 24 then text = text .. c end
+    elseif code == keys.left then pos = math.max(1, pos - 1)
+    elseif code == keys.right then pos = math.min(#text + 1, pos + 1)
+    elseif code == keys.home then pos = 1
+    elseif code == keys["end"] then pos = #text + 1
+    elseif code == keys.back then
+      if pos > 1 then
+        text = text:sub(1, pos - 2) .. text:sub(pos)
+        pos = pos - 1
+      end
+    elseif code == keys.delete then
+      text = text:sub(1, pos - 1) .. text:sub(pos + 1)
+    elseif c and c:match("[%w%-_%.]") and #text < 24 then
+      text = text:sub(1, pos - 1) .. c .. text:sub(pos)
+      pos = pos + 1
+    end
   end
 end
 
@@ -365,11 +392,35 @@ end
 
 ---------------------------------------------------------------- edit form
 
-local function ncText(nc)
+-- Non-consumables are items, so naming one names it everywhere it appears,
+-- not just in this entry. It is saved at once: a display name is a setting,
+-- not part of the list, so cancelling the edit does not undo it.
+local function nameNc(item)
+  local key = prio.itemKey(item)
+  local name = promptText("Name for " .. prio.itemId(item) .. ": ", prio.ncNames[key] or "")
+  if name == nil then return "Naming cancelled" end
+  prio.ncNames[key] = name ~= "" and name or nil
+  local cfg = loadCfg(); cfg.ncNames = prio.ncNames; saveCfg(cfg)
+  if name == "" then return "Cleared the name of " .. prio.itemId(item) end
+  return "Named " .. prio.itemId(item) .. " '" .. name .. "'"
+end
+
+-- the NC field: one item at a time, with its id alongside a display name
+local function ncFieldText(nc, idx)
+  if not nc then return "(not read yet)" end
+  if #nc == 0 then return "none - the subnet is empty" end
+  local item = nc[idx]
+  local text = prio.itemText(item, true)
+  if prio.ncNames[prio.itemKey(item)] then text = text .. " (" .. prio.itemId(item) .. ")" end
+  if #nc > 1 then text = "◀ " .. text .. " ▶  " .. idx .. "/" .. #nc end
+  return text
+end
+
+local function ncDetail(nc)
   if not nc then return "(not read yet)" end
   if #nc == 0 then return "none - the subnet is empty" end
   local parts = {}
-  for _, n in ipairs(nc) do parts[#parts + 1] = prio.itemText(n) end
+  for _, n in ipairs(nc) do parts[#parts + 1] = prio.itemText(n, true) end
   return table.concat(parts, ", ")
 end
 
@@ -388,28 +439,32 @@ local function editForm(entry, title)
     if not found then sideList[#sideList + 1] = entry.side; sideIdx = #sideList end
   end
 
-  -- an entry keeps the non-consumables it was saved with; picking a different
+  -- An entry keeps the non-consumables it was saved with; picking a different
   -- slice reads that slice's subnet instead. Coming back to the slice the
   -- entry was saved with restores them, rather than reading the subnet again.
-  local savedRef = entry and entry.interface or nil
+  -- Slices are compared by address, not by stored reference, so naming one
+  -- (which changes the reference) is not mistaken for picking another.
   local savedNc = entry and entry.nc or nil
-  local nc, ncFrom = savedNc, savedRef
+  local savedAddr = entry and prio.resolve(entry.interface, "interface") or nil
+  local nc, ncAddr = savedNc, savedAddr
+  local ncIdx = 1
 
   local field, msg = 1, ""
   W, H = gpu.getResolution()
   while true do
-    local ref = pickerRef(slice)
-    if ref and ref ~= ncFrom then
-      if ref == savedRef then
-        nc, ncFrom = savedNc, savedRef
+    local addr = pickerAddr(slice)
+    if addr and addr ~= ncAddr then
+      ncIdx = 1
+      if addr == savedAddr then
+        nc, ncAddr = savedNc, savedAddr
         msg = "Kept the stored non-consumables (C on the list rereads them)"
       else
-        local got, err = prio.capture(ref)
+        local got, err = prio.capture(addr)
         if got then
-          nc, ncFrom = got, ref
+          nc, ncAddr = got, addr
           msg = "Read " .. #got .. " non-consumable" .. (#got == 1 and "" or "s") .. " from the slice"
         else
-          nc, ncFrom, msg = nil, nil, tostring(err)
+          nc, ncAddr, msg = nil, nil, tostring(err)
         end
       end
     end
@@ -419,9 +474,12 @@ local function editForm(entry, title)
     line(3, " Slice   : " .. pickerText(slice), field == 1)
     line(4, " Redstone: " .. pickerText(rs), field == 2)
     line(5, " Side    : ◀ " .. sideList[sideIdx] .. " ▶", field == 3)
-    line(6, " NC      : " .. ncText(nc))
+    if nc and ncIdx > #nc then ncIdx = 1 end
+    line(6, " NC      : " .. ncFieldText(nc, ncIdx), field == 4)
     line(7, "")
     line(8, field == 3 and " ←→ pick the output side"
+      or field == 4 and ((nc and #nc > 1 and " ←→ pick an item. " or " ")
+        .. "Ctrl+N: name it, empty clears the name")
       or " ←→ pick, or type name/prefix. Ctrl+N: name it")
     for y = 9, H - 3 do line(y, "") end
     line(H - 2, " " .. msg)
@@ -434,6 +492,12 @@ local function editForm(entry, title)
     msg = ""
     if code == keys.x and keyboard.isControlDown() then
       return nil
+    elseif code == keys.n and keyboard.isControlDown() and field == 4 then
+      if nc and #nc > 0 then
+        msg = nameNc(nc[ncIdx])
+      else
+        msg = "This slice has no non-consumable to name"
+      end
     elseif code == keys.n and keyboard.isControlDown() then
       local p = pickers[field]
       local addr = p and pickerAddr(p)
@@ -451,9 +515,9 @@ local function editForm(entry, title)
         end
       end
     elseif code == keys.tab or code == keys.down then
-      field = field % 3 + 1
+      field = field % 4 + 1
     elseif code == keys.up then
-      field = (field - 2) % 3 + 1
+      field = (field - 2) % 4 + 1
     elseif code == keys.enter or code == keys.numpadenter then
       local sliceRef, sliceErr = pickerRef(slice)
       local rsRef, rsErr = pickerRef(rs)
@@ -467,6 +531,10 @@ local function editForm(entry, title)
     elseif field == 3 then
       if code == keys.left or code == keys.right then
         sideIdx = (sideIdx - 1 + (code == keys.left and -1 or 1)) % #sideList + 1
+      end
+    elseif field == 4 then
+      if (code == keys.left or code == keys.right) and nc and #nc > 1 then
+        ncIdx = (ncIdx - 1 + (code == keys.left and -1 or 1)) % #nc + 1
       end
     else
       pickerKey(pickers[field], code, c)
@@ -534,11 +602,14 @@ local function rescan(e)
   e.nc = nc
   dirty = true
   status = "Read " .. #nc .. " non-consumable" .. (#nc == 1 and "" or "s")
-    .. (#nc > 0 and (": " .. ncText(nc)) or " - the subnet is empty")
+    .. (#nc > 0 and (": " .. ncDetail(nc)) or " - the subnet is empty")
 end
 
 local function main()
-  zoom = tonumber(loadCfg().zoom) or 1
+  local cfg = loadCfg()
+  prio.showAddr = cfg.showAddr ~= false
+  prio.ncNames = type(cfg.ncNames) == "table" and cfg.ncNames or {}
+  zoom = tonumber(cfg.zoom) or 1
   if not ZOOM_ROWS[zoom] then zoom = 1 end
   applyZoom()
   if not load() then
@@ -587,19 +658,12 @@ local function main()
         rescan(entries[sel])
       elseif c == "t" then
         test()
-      elseif c == "n" and entries[sel] then
-        local addr = prio.resolve(entries[sel].redstone, "redstone")
-        if not addr then
-          status = "Can't name it: redstone I/O not found"
-        else
-          drawList()
-          local _, m = nameIO(addr)
-          status = m or ""
-        end
       elseif c == "s" then
         save()
       elseif c == "r" then
         if not dirty or (drawList() or ask("Discard unsaved changes?")) then load() end
+      elseif c == "h" then
+        toggleAddr()
       elseif c == "z" then
         nextZoom()
       elseif c == "q" then
